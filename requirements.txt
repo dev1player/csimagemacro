@@ -1,0 +1,4 @@
+PySide6>=6.7
+opencv-python>=4.8
+numpy>=1.24
+pure-python-adb>=0.3.0.dev0
