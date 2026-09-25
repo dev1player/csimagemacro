@@ -10,7 +10,7 @@ from pathlib import Path
 
 import cv2
 from PySide6.QtCore import Qt, QRect, QPoint, QSize, Signal, QSettings, QFile, QIODevice
-from PySide6.QtGui import QAction, QIcon, QKeySequence, QPainter, QPen, QColor, QPixmap, QImage, QIntValidator
+from PySide6.QtGui import QAction, QIcon, QKeySequence, QPainter, QPen, QColor, QPixmap, QImage, QIntValidator, QShortcut
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -53,9 +53,11 @@ from PySide6.QtWidgets import (
 
 from .adb_backend import AdbBackend, AdbError
 from .engine import MacroEngineThread
+from .image_io import imwrite_unicode
 from .models import MacroAction, MacroItem, MacroProject
 
 ROLE_DATA = Qt.UserRole + 1
+ACTION_CLIPBOARD_PREFIX = "CS_IMAGE_MACRO_ACTION:"
 
 
 def cv_to_qpixmap(image) -> QPixmap:
@@ -609,6 +611,7 @@ class ActionListWidget(QListWidget):
     order_changed = Signal()
     edit_requested = Signal()
     copy_requested = Signal()
+    paste_requested = Signal()
     delete_requested = Signal()
 
     def __init__(self, parent=None):
@@ -635,6 +638,9 @@ class ActionListWidget(QListWidget):
         if event.matches(QKeySequence.Copy) and self.currentItem():
             self.copy_requested.emit()
             return
+        if event.matches(QKeySequence.Paste):
+            self.paste_requested.emit()
+            return
         if event.key() == Qt.Key_Delete and self.currentItem():
             self.delete_requested.emit()
             return
@@ -647,7 +653,8 @@ class ActionListWidget(QListWidget):
         self.setCurrentItem(item)
         menu = QMenu(self)
         edit = menu.addAction("수정")
-        copy_action = menu.addAction("복사")
+        copy_action = menu.addAction("복사\tCtrl+C")
+        paste_action = menu.addAction("붙여넣기\tCtrl+V")
         menu.addSeparator()
         delete = menu.addAction("삭제\tDelete")
         chosen = menu.exec(self.mapToGlobal(pos))
@@ -655,6 +662,8 @@ class ActionListWidget(QListWidget):
             self.edit_requested.emit()
         elif chosen == copy_action:
             self.copy_requested.emit()
+        elif chosen == paste_action:
+            self.paste_requested.emit()
         elif chosen == delete:
             self.delete_requested.emit()
 
@@ -782,7 +791,7 @@ class MacroTreeWidget(QTreeWidget):
             self.blockSignals(old_blocked)
 
     def _unique_folder_name(self, base="새 폴더") -> str:
-        # 폴더/이미지/빈 항목은 순차+상시 전체에서 하나의 이름 공간을 사용한다.
+        # 폴더/이미지/빈 항목은 메인+우선 감지 전체에서 하나의 이름 공간을 사용한다.
         return self.unique_macro_name(base)
 
     def _is_macro_name_available(self, name: str, exclude_item: QTreeWidgetItem | None = None) -> bool:
@@ -888,6 +897,9 @@ class MacroTreeWidget(QTreeWidget):
                     data["enabled"] = child.checkState(self.NAME_COL) == Qt.Checked
                     data["folder"] = folder_name
                     data["folder_enabled"] = top.checkState(self.NAME_COL) == Qt.Checked
+                    if self.list_kind == "always":
+                        data["after_run"] = "none"
+                        data["target_item"] = ""
                     result.append(MacroItem.from_dict(data))
             else:
                 data = copy.deepcopy(top.data(self.NAME_COL, ROLE_DATA) or {})
@@ -897,6 +909,9 @@ class MacroTreeWidget(QTreeWidget):
                 data["enabled"] = top.checkState(self.NAME_COL) == Qt.Checked
                 data["folder"] = ""
                 data["folder_enabled"] = True
+                if self.list_kind == "always":
+                    data["after_run"] = "none"
+                    data["target_item"] = ""
                 result.append(MacroItem.from_dict(data))
         return result
 
@@ -922,6 +937,13 @@ class MacroTreeWidget(QTreeWidget):
         old_blocked = self.blockSignals(True)
         try:
             self.clear()
+            for macro in macros:
+                if self.list_kind == "always":
+                    macro.after_run = "none"
+                    macro.target_item = ""
+                elif macro.after_run == "none":
+                    macro.after_run = "next_step"
+                    macro.target_item = ""
             by_id = {str(m.id): m for m in macros}
             used: set[str] = set()
             if layout:
@@ -986,6 +1008,22 @@ class MacroTreeWidget(QTreeWidget):
             if self._is_folder(self.topLevelItem(i))
         ]
 
+    def select_macro_by_id(self, macro_id: str) -> bool:
+        macro_id = str(macro_id or "")
+        if not macro_id:
+            return False
+        for item in self.iter_macro_items():
+            data = item.data(self.NAME_COL, ROLE_DATA) or {}
+            if str(data.get("id", "")) == macro_id:
+                parent = item.parent()
+                if parent is not None:
+                    parent.setExpanded(True)
+                self.setCurrentItem(item)
+                item.setSelected(True)
+                self.scrollToItem(item, QAbstractItemView.PositionAtCenter)
+                return True
+        return False
+
     def set_target_enabled(self, target_type: str, target_name: str, enabled: bool) -> bool:
         key = (target_name or "").strip().casefold()
         if not key:
@@ -1044,10 +1082,29 @@ class MacroTreeWidget(QTreeWidget):
         self.renumber_rows()
         self.data_changed.emit()
 
+    def _normalize_completion_for_list(self):
+        """목록 성격에 맞게 완료 후 처리 값을 강제 정리한다."""
+        old_blocked = self.blockSignals(True)
+        try:
+            for item in self.iter_macro_items():
+                data = copy.deepcopy(item.data(self.NAME_COL, ROLE_DATA) or {})
+                if not data:
+                    continue
+                if self.list_kind == "always":
+                    data["after_run"] = "none"
+                    data["target_item"] = ""
+                elif data.get("after_run") == "none":
+                    # 메인에는 "아무것도 안 함" 옵션이 없으므로 우선 감지에서 넘어온 항목을 기본값으로 전환한다.
+                    data["after_run"] = "next_step"
+                    data["target_item"] = ""
+                item.setData(self.NAME_COL, ROLE_DATA, data)
+        finally:
+            self.blockSignals(old_blocked)
+
     def dropEvent(self, event):
         source = event.source()
         super().dropEvent(event)
-        # 순차/상시 간 이동 시 해당 목록의 동작 규칙에 맞게 실행 후 처리 값을 정리한다.
+        # 메인/우선 감지 간 이동 시 해당 목록의 완료 후 처리 규칙에 맞게 값을 정리한다.
         if isinstance(source, MacroTreeWidget) and source is not self:
             moved = self.currentItem()
             if moved is not None and not self._is_folder(moved):
@@ -1057,11 +1114,12 @@ class MacroTreeWidget(QTreeWidget):
                         data["after_run"] = "none"
                         data["target_item"] = ""
                     elif self.list_kind == "sequence" and source.list_kind == "always":
-                        data["after_run"] = "disable_next"
+                        data["after_run"] = "next_step"
                         data["target_item"] = ""
                     parent = moved.parent()
                     data["folder"] = parent.text(self.NAME_COL) if parent and self._is_folder(parent) else ""
                     moved.setData(self.NAME_COL, ROLE_DATA, data)
+            self._normalize_completion_for_list()
         self.expandAll()
         self.renumber_rows()
         self.data_changed.emit()
@@ -1071,10 +1129,25 @@ class MacroTreeWidget(QTreeWidget):
             source.data_changed.emit()
             source.current_macro_changed.emit()
 
+    def rename_item(self, item: QTreeWidgetItem | None):
+        if item is None:
+            return
+        current_name = item.text(self.NAME_COL).strip()
+        title = "폴더 이름 변경" if self._is_folder(item) else "이름 변경"
+        name, ok = QInputDialog.getText(self, title, "새 이름", QLineEdit.Normal, current_name)
+        if not ok:
+            return
+        requested = (name or "").strip()
+        if not requested:
+            return
+        final_name = self.unique_macro_name(requested, item)
+        item.setText(self.NAME_COL, final_name)
+        self.setCurrentItem(item)
+
     def keyPressEvent(self, event):
         item = self.currentItem()
         if event.key() == Qt.Key_F2 and item:
-            self.editItem(item, self.NAME_COL)
+            self.rename_item(item)
             return
         if event.key() == Qt.Key_Delete and item:
             self._delete_item(item)
@@ -1151,7 +1224,7 @@ class MacroTreeWidget(QTreeWidget):
             delete = menu.addAction("폴더 삭제\tDelete")
             chosen = menu.exec(self.viewport().mapToGlobal(pos))
             if chosen == rename:
-                self.editItem(item, self.NAME_COL)
+                self.rename_item(item)
             elif chosen == delete:
                 self._delete_item(item)
             return
@@ -1165,7 +1238,7 @@ class MacroTreeWidget(QTreeWidget):
         delete = menu.addAction("삭제\tDelete")
         action = menu.exec(self.viewport().mapToGlobal(pos))
         if action == rename:
-            self.editItem(item, self.NAME_COL)
+            self.rename_item(item)
         elif view is not None and action == view:
             self._double_clicked(item)
         elif action == duplicate:
@@ -1378,6 +1451,7 @@ class MainWindow(QMainWindow):
         self.project_folder: str | None = None
         self.log_window = LogWindow(self)
         self._updating_properties = False
+        self._copied_action: MacroAction | None = None
         self.player_key: str = "auto"
         self.device_endpoint: str = ""
         self._build_ui()
@@ -1433,15 +1507,14 @@ class MainWindow(QMainWindow):
         self.save_btn = w(QPushButton, "saveButton")
         self.load_btn = w(QPushButton, "loadButton")
         self.log_btn = w(QPushButton, "logButton")
+        self.help_btn = w(QPushButton, "helpButton")
         self.project_label = None
 
         self.body_splitter = w(QSplitter, "bodySplitter")
         self.sequence_list = w(MacroTreeWidget, "sequenceList")
         self.always_list = w(MacroTreeWidget, "alwaysList")
-        self.seq_add_img = w(QPushButton, "seqAddImageButton")
         self.seq_add_empty = w(QPushButton, "seqAddEmptyButton")
         self.seq_add_folder = w(QPushButton, "seqAddFolderButton")
-        self.always_add_img = w(QPushButton, "alwaysAddImageButton")
         self.always_add_empty = w(QPushButton, "alwaysAddEmptyButton")
         self.always_add_folder = w(QPushButton, "alwaysAddFolderButton")
         self.sequence_list.name_available_callback = self.is_macro_name_available
@@ -1456,6 +1529,8 @@ class MainWindow(QMainWindow):
         self.action_del = w(QPushButton, "actionDeleteButton")
         self.action_list = w(ActionListWidget, "actionList")
 
+        self.cooldown_spin = w(QDoubleSpinBox, "cooldownSpin")
+        self.cooldown_label = w(QLabel, "cooldownLabel")
         self.threshold_spin = w(QDoubleSpinBox, "thresholdSpin")
         self.roi_edit = w(QLineEdit, "roiEdit")
         self.roi_input_btn = w(QPushButton, "roiInputButton")
@@ -1467,18 +1542,18 @@ class MainWindow(QMainWindow):
 
         # 숫자 입력 필드는 키보드 입력 중심으로 사용하고 +/- 스핀 버튼은 숨긴다.
         self.threshold_spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.cooldown_spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
 
         # 앱플레이어와 연결 디바이스는 "앱플 설정" 창에서 편집한다.
         misc_layout = form.findChild(QGridLayout, "miscLayout")
         if misc_layout is not None:
             misc_layout.setColumnStretch(1, 1)
         self.after_run_combo.clear()
-        self.after_run_combo.addItem("아무것도 안 함", "none")
-        self.after_run_combo.addItem("비활성화", "disable")
-        self.after_run_combo.addItem("비활성화 후 다음 이미지 실행", "disable_next")
-        self.after_run_combo.addItem("다음 이미지 실행", "next")
-        self.after_run_combo.addItem("대상 이미지 활성화 실행", "activate_target")
-        self.after_run_combo.setCurrentIndex(self.after_run_combo.findData("disable_next"))
+        self.after_run_combo.addItem("다음 단계로 이동", "next_step")
+        self.after_run_combo.addItem("비활성화 후 다음 단계로 이동", "disable_next_step")
+        self.after_run_combo.addItem("대상 이미지로 이동", "target_image")
+        self.after_run_combo.addItem("비활성화 후 대상 이미지로 이동", "disable_target_image")
+        self.after_run_combo.setCurrentIndex(self.after_run_combo.findData("next_step"))
 
         self.target_item_combo.setInsertPolicy(QComboBox.NoInsert)
         if self.target_item_combo.completer() is not None:
@@ -1490,7 +1565,7 @@ class MainWindow(QMainWindow):
         for object_name in (
             "appPlayerTitle", "connectButton", "playerSettingsButton", "adbButton",
             "startButton", "pauseButton", "stopButton", "captureButton",
-            "newButton", "saveButton", "loadButton", "logButton",
+            "newButton", "saveButton", "loadButton", "logButton", "helpButton",
         ):
             obj = form.findChild(QWidget, object_name)
             if obj is not None:
@@ -1525,11 +1600,10 @@ class MainWindow(QMainWindow):
         self.save_btn.clicked.connect(self.save_project)
         self.load_btn.clicked.connect(self.load_project)
         self.log_btn.clicked.connect(self.show_log)
+        self.help_btn.clicked.connect(self.show_help)
 
-        self.seq_add_img.clicked.connect(lambda: self.add_image_from_file(self.sequence_list))
         self.seq_add_empty.clicked.connect(lambda: self.add_empty(self.sequence_list))
         self.seq_add_folder.clicked.connect(lambda: self.add_folder(self.sequence_list))
-        self.always_add_img.clicked.connect(lambda: self.add_image_from_file(self.always_list))
         self.always_add_empty.clicked.connect(lambda: self.add_empty(self.always_list))
         self.always_add_folder.clicked.connect(lambda: self.add_folder(self.always_list))
 
@@ -1544,9 +1618,17 @@ class MainWindow(QMainWindow):
         self.action_del.clicked.connect(self.delete_action)
         self.action_list.edit_requested.connect(self.edit_action)
         self.action_list.copy_requested.connect(self.copy_action)
+        self.action_list.paste_requested.connect(self.paste_action)
         self.action_list.delete_requested.connect(self.delete_action)
         self.action_list.order_changed.connect(self.apply_action_order)
 
+        # 다른 이미지를 선택한 직후 포커스가 트리에 있어도 Ctrl+V가 동작하도록
+        # 창 범위 붙여넣기 단축키를 둔다. 텍스트 입력 필드에서는 일반 붙여넣기를 우선한다.
+        self.action_paste_shortcut = QShortcut(QKeySequence.Paste, self)
+        self.action_paste_shortcut.setContext(Qt.WindowShortcut)
+        self.action_paste_shortcut.activated.connect(self.paste_action_shortcut)
+
+        self.cooldown_spin.valueChanged.connect(self.save_properties)
         self.threshold_spin.valueChanged.connect(self.save_properties)
         self.after_run_combo.currentIndexChanged.connect(self.on_after_run_changed)
         self.target_item_combo.currentIndexChanged.connect(self.save_properties)
@@ -1590,16 +1672,33 @@ class MainWindow(QMainWindow):
         key = (name or "").strip().casefold()
         if not key:
             return False
+
+        # 트리 간 Drag&Drop 중에는 Qt가 같은 매크로를 아주 잠깐 양쪽 트리에
+        # 동시에 보이게 할 수 있다. 객체 주소가 달라도 같은 id면 이동 중인
+        # 동일 항목이므로 이름 중복으로 판단하지 않는다.
+        exclude_id = ""
+        if exclude_item is not None and not source_list._is_folder(exclude_item):
+            exclude_data = exclude_item.data(MacroTreeWidget.NAME_COL, ROLE_DATA) or {}
+            exclude_id = str(exclude_data.get("id", ""))
+
+        def is_same_macro(item: QTreeWidgetItem) -> bool:
+            if item is exclude_item:
+                return True
+            if not exclude_id:
+                return False
+            data = item.data(MacroTreeWidget.NAME_COL, ROLE_DATA) or {}
+            return str(data.get("id", "")) == exclude_id
+
         for lst in (self.sequence_list, self.always_list):
             for i in range(lst.topLevelItemCount()):
                 top = lst.topLevelItem(i)
-                if not (lst is source_list and top is exclude_item):
+                if not is_same_macro(top):
                     if top.text(MacroTreeWidget.NAME_COL).strip().casefold() == key:
                         return False
                 if lst._is_folder(top):
                     for j in range(top.childCount()):
                         child = top.child(j)
-                        if lst is source_list and child is exclude_item:
+                        if is_same_macro(child):
                             continue
                         if child.text(MacroTreeWidget.NAME_COL).strip().casefold() == key:
                             return False
@@ -1653,6 +1752,8 @@ class MainWindow(QMainWindow):
             self.target_item_combo.addItem("")
             seen = set()
             for macro in self.sequence_list.macros():
+                if macro.item_type != "image":
+                    continue
                 value = (macro.name or "").strip()
                 key = value.casefold()
                 if value and key not in seen:
@@ -1660,7 +1761,7 @@ class MainWindow(QMainWindow):
                     self.target_item_combo.addItem(value)
             self.target_item_combo.setCurrentText(current)
             if self.target_item_combo.lineEdit() is not None:
-                self.target_item_combo.lineEdit().setPlaceholderText("순차 목록 이름 검색")
+                self.target_item_combo.lineEdit().setPlaceholderText("메인 이미지 이름 검색")
             completer = self.target_item_combo.completer()
             if completer is not None:
                 completer.setCaseSensitivity(Qt.CaseInsensitive)
@@ -1677,8 +1778,8 @@ class MainWindow(QMainWindow):
 
     def update_after_run_controls(self):
         macro, lst = self.current_macro_and_list()
-        is_sequence = macro is not None and lst is self.sequence_list
-        target_mode = is_sequence and self.after_run_combo.currentData() == "activate_target"
+        is_main = macro is not None and lst is self.sequence_list
+        target_mode = is_main and self.after_run_combo.currentData() in ("target_image", "disable_target_image")
         self.target_item_combo.setEnabled(target_mode)
         self.target_item_label.setEnabled(target_mode)
 
@@ -1908,7 +2009,7 @@ class MainWindow(QMainWindow):
         local_path = self._copy_image_into_project(path)
         if not local_path:
             return
-        macro = MacroItem(name=Path(local_path).stem, item_type="image", image_path=local_path, actions=[MacroAction("click_center", {})], after_run=("disable_next" if target is self.sequence_list else "none"))
+        macro = MacroItem(name=Path(local_path).stem, item_type="image", image_path=local_path, actions=[MacroAction("click_center", {}), MacroAction("wait", {"duration_ms": 200})], after_run=("next_step" if target is self.sequence_list else "none"))
         item = target.add_macro(macro, folder=target.current_folder_name())
         target.setCurrentItem(item)
         self.save_project(silent=True)
@@ -1939,7 +2040,7 @@ class MainWindow(QMainWindow):
             return
         stem = self._safe_file_stem(name or default_name)
         path = self._unique_path_in_project(f"{stem}.png")
-        if not cv2.imwrite(path, crop):
+        if not imwrite_unicode(path, crop):
             QMessageBox.critical(self, "이미지 저장 실패", f"이미지를 저장하지 못했습니다.\n{path}")
             return
 
@@ -1949,8 +2050,8 @@ class MainWindow(QMainWindow):
             item_type="image",
             image_path=os.path.abspath(path),
             roi=(x, y, w, h),
-            actions=[MacroAction("click_center", {})],
-            after_run=("disable_next" if target is self.sequence_list else "none"),
+            actions=[MacroAction("click_center", {}), MacroAction("wait", {"duration_ms": 200})],
+            after_run=("next_step" if target is self.sequence_list else "none"),
         )
         item = target.add_macro(macro, folder=target.current_folder_name())
         target.setCurrentItem(item)
@@ -1962,13 +2063,13 @@ class MainWindow(QMainWindow):
             return
         # 빈 항목은 이미지 판정 없이 즉시 성공하는 단계다.
         # 기본 액션을 짧은 대기로 두어 생성 즉시 실제 실행 동작이 보이고,
-        # 순차 목록에서는 대기 후 다음 단계로 정상 진행한다.
+        # 메인 목록에서는 대기 후 다음 단계로 정상 진행한다.
         macro = MacroItem(
             name="빈 항목",
             item_type="empty",
             image_path="",
             actions=[MacroAction("wait", {"duration_ms": 500})],
-            after_run=("disable_next" if target is self.sequence_list else "none"),
+            after_run=("next_step" if target is self.sequence_list else "none"),
         )
         folder_name = target.current_folder_name()
         item = target.add_macro(macro, folder=folder_name)
@@ -2034,10 +2135,20 @@ class MainWindow(QMainWindow):
                 self.set_property_enabled(False)
                 return
             self.selection_label.setText(macro.name)
+            self.cooldown_spin.setValue(max(0, macro.cooldown_ms) / 1000.0)
             self.threshold_spin.setValue(macro.threshold)
             self.roi_edit.setText(self._roi_to_text(macro.roi))
-            mode_index = self.after_run_combo.findData(macro.after_run or "disable_next")
-            self.after_run_combo.setCurrentIndex(mode_index if mode_index >= 0 else self.after_run_combo.findData("disable_next"))
+            if lst is self.sequence_list:
+                mode_index = self.after_run_combo.findData(macro.after_run or "next_step")
+                fallback_index = self.after_run_combo.findData("next_step")
+                self.after_run_combo.setCurrentIndex(mode_index if mode_index >= 0 else fallback_index)
+                self.after_run_combo.setPlaceholderText("")
+            else:
+                # 우선 감지는 액션 완료 후 메인 포인터를 변경하지 않는다.
+                macro.after_run = "none"
+                macro.target_item = ""
+                self.after_run_combo.setCurrentIndex(-1)
+                self.after_run_combo.setPlaceholderText("아무것도 안 함")
             self.refresh_target_item_options()
             self.target_item_combo.setCurrentText(macro.target_item or "")
             self.render_actions(macro.actions)
@@ -2053,11 +2164,11 @@ class MainWindow(QMainWindow):
     def set_property_enabled(self, enabled: bool, image: bool = True, sequence: bool = False):
         for widget in (self.action_add, self.action_edit, self.action_copy, self.action_del):
             widget.setEnabled(enabled)
-        for widget in (self.threshold_spin, self.roi_edit, self.roi_input_btn, self.roi_select_btn):
+        for widget in (self.cooldown_spin, self.cooldown_label, self.threshold_spin, self.roi_edit, self.roi_input_btn, self.roi_select_btn):
             widget.setEnabled(enabled and image)
         self.after_run_combo.setEnabled(enabled and sequence)
         self.after_run_label.setEnabled(enabled and sequence)
-        target_mode = enabled and sequence and self.after_run_combo.currentData() == "activate_target"
+        target_mode = enabled and sequence and self.after_run_combo.currentData() in ("target_image", "disable_target_image")
         self.target_item_combo.setEnabled(target_mode)
         self.target_item_label.setEnabled(target_mode)
 
@@ -2087,12 +2198,16 @@ class MainWindow(QMainWindow):
             return
         macro.threshold = self.threshold_spin.value()
         if macro.item_type == "image":
+            macro.cooldown_ms = max(0, int(round(self.cooldown_spin.value() * 1000)))
             parsed = self._parse_roi_text(self.roi_edit.text(), show_error=False)
             if parsed is not False:
                 macro.roi = parsed
         if lst is self.sequence_list:
-            macro.after_run = str(self.after_run_combo.currentData() or "disable_next")
-            macro.target_item = self.target_item_combo.currentText().strip() if macro.after_run == "activate_target" else ""
+            macro.after_run = str(self.after_run_combo.currentData() or "next_step")
+            macro.target_item = self.target_item_combo.currentText().strip() if macro.after_run in ("target_image", "disable_target_image") else ""
+        else:
+            macro.after_run = "none"
+            macro.target_item = ""
         macro.actions = self.current_actions_from_list(macro.actions)
         lst.update_current_macro(macro)
         self.mark_dirty()
@@ -2121,7 +2236,7 @@ class MainWindow(QMainWindow):
 
     def action_target_options(self):
         options = []
-        for list_kind, label, tree in (("sequence", "순차", self.sequence_list), ("always", "상시", self.always_list)):
+        for list_kind, label, tree in (("sequence", "메인", self.sequence_list), ("always", "우선 감지", self.always_list)):
             for item in tree.iter_macro_items():
                 name = item.text(MacroTreeWidget.NAME_COL).strip()
                 if name:
@@ -2162,15 +2277,48 @@ class MainWindow(QMainWindow):
             self.mark_dirty()
 
     def copy_action(self):
-        macro, lst = self.current_macro_and_list()
+        macro, _lst = self.current_macro_and_list()
         row = self.action_list.currentRow()
         if macro is None or row < 0 or row >= len(macro.actions):
             return
-        macro.actions.insert(row + 1, copy.deepcopy(macro.actions[row]))
+        self._copied_action = copy.deepcopy(macro.actions[row])
+        payload = ACTION_CLIPBOARD_PREFIX + json.dumps(self._copied_action.to_dict(), ensure_ascii=False)
+        QApplication.clipboard().setText(payload)
+        self.statusBar().showMessage("액션을 복사했습니다. 다른 이미지에서도 Ctrl+V로 붙여넣을 수 있습니다.", 3000)
+
+    def _action_from_clipboard(self) -> MacroAction | None:
+        text = QApplication.clipboard().text() or ""
+        if text.startswith(ACTION_CLIPBOARD_PREFIX):
+            try:
+                data = json.loads(text[len(ACTION_CLIPBOARD_PREFIX):])
+                if isinstance(data, dict):
+                    return MacroAction.from_dict(data)
+            except Exception:
+                pass
+        return copy.deepcopy(self._copied_action) if self._copied_action is not None else None
+
+    def paste_action_shortcut(self):
+        focus = QApplication.focusWidget()
+        if isinstance(focus, (QLineEdit, QTextEdit, QAbstractSpinBox)):
+            return
+        self.paste_action()
+
+    def paste_action(self):
+        macro, lst = self.current_macro_and_list()
+        if macro is None or lst is None:
+            return
+        action = self._action_from_clipboard()
+        if action is None:
+            self.statusBar().showMessage("복사된 액션이 없습니다.", 2500)
+            return
+        row = self.action_list.currentRow()
+        insert_at = row + 1 if 0 <= row < len(macro.actions) else len(macro.actions)
+        macro.actions.insert(insert_at, copy.deepcopy(action))
         lst.update_current_macro(macro)
         self.load_properties()
-        self.action_list.setCurrentRow(row + 1)
+        self.action_list.setCurrentRow(insert_at)
         self.mark_dirty()
+        self.statusBar().showMessage("액션을 붙여넣었습니다.", 2500)
 
     def delete_action(self):
         macro, lst = self.current_macro_and_list()
@@ -2340,6 +2488,7 @@ class MainWindow(QMainWindow):
         self.engine.log.connect(self.write_log)
         self.engine.state_changed.connect(self.on_engine_state)
         self.engine.target_enabled_changed.connect(self.on_target_enabled_changed)
+        self.engine.current_step_changed.connect(self.on_current_step_changed)
         self.engine.start()
 
     def toggle_pause(self):
@@ -2373,6 +2522,19 @@ class MainWindow(QMainWindow):
 
     def show_log(self):
         self.log_window.show(); self.log_window.raise_(); self.log_window.activateWindow()
+
+    def on_current_step_changed(self, item_id: str):
+        # 메인에서 현재 검사 중인 단계를 실제 선택 상태로 보여준다.
+        self.sequence_list.select_macro_by_id(item_id)
+
+    def show_help(self):
+        help_path = Path(__file__).resolve().parent / "ui" / "help.txt"
+        try:
+            text = help_path.read_text(encoding="utf-8-sig").strip()
+        except Exception as exc:
+            QMessageBox.warning(self, "사용법", f"사용법 파일을 읽지 못했습니다.\n{help_path}\n\n{exc}")
+            return
+        QMessageBox.information(self, "사용법", text or "사용법 내용이 비어 있습니다.")
 
     def write_log(self, text: str):
         self.log_window.append(text)

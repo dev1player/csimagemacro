@@ -23,7 +23,7 @@ QTreeWidget::item:selected:active, QTreeWidget::item:selected:!active { color: #
 QFrame#miscFrame { background: #ffffff; border: 1px solid #dfe3e8; border-radius: 6px; }
 QFrame#miscFrame QLabel, QFrame#miscFrame QCheckBox { border: none; background: transparent; }
 QComboBox#targetItemCombo:disabled { background: #e5e7eb; color: #9ca3af; border-color: #cbd5e1; }
-QPushButton#captureButton, QPushButton#newButton, QPushButton#saveButton, QPushButton#loadButton, QPushButton#logButton, QPushButton#startButton, QPushButton#pauseButton, QPushButton#stopButton { font-size: 12px; }</string>
+QPushButton#captureButton, QPushButton#newButton, QPushButton#saveButton, QPushButton#loadButton, QPushButton#logButton, QPushButton#helpButton, QPushButton#startButton, QPushButton#pauseButton, QPushButton#stopButton { font-size: 12px; }</string>
   </property>
   <layout class="QVBoxLayout" name="rootLayout">
    <property name="leftMargin">
@@ -124,6 +124,13 @@ QPushButton#captureButton, QPushButton#newButton, QPushButton#saveButton, QPushB
        </property>
       </widget>
      </item>
+     <item>
+      <widget class="QPushButton" name="helpButton">
+       <property name="text">
+        <string>사용법</string>
+       </property>
+      </widget>
+     </item>
     </layout>
    </item>
    <item>
@@ -165,7 +172,7 @@ QPushButton#captureButton, QPushButton#newButton, QPushButton#saveButton, QPushB
          <item>
           <widget class="QLabel" name="sequenceTitle">
            <property name="text">
-            <string>순차</string>
+            <string>메인</string>
            </property>
            <property name="sectionTitle" stdset="0">
             <bool>true</bool>
@@ -184,13 +191,6 @@ QPushButton#captureButton, QPushButton#newButton, QPushButton#saveButton, QPushB
             </size>
            </property>
           </spacer>
-         </item>
-         <item>
-          <widget class="QPushButton" name="seqAddImageButton">
-           <property name="text">
-            <string>+ 이미지</string>
-           </property>
-          </widget>
          </item>
          <item>
           <widget class="QPushButton" name="seqAddEmptyButton">
@@ -222,7 +222,7 @@ QPushButton#captureButton, QPushButton#newButton, QPushButton#saveButton, QPushB
          <item>
           <widget class="QLabel" name="alwaysTitle">
            <property name="text">
-            <string>상시</string>
+            <string>우선 감지</string>
            </property>
            <property name="sectionTitle" stdset="0">
             <bool>true</bool>
@@ -241,13 +241,6 @@ QPushButton#captureButton, QPushButton#newButton, QPushButton#saveButton, QPushB
             </size>
            </property>
           </spacer>
-         </item>
-         <item>
-          <widget class="QPushButton" name="alwaysAddImageButton">
-           <property name="text">
-            <string>+ 이미지</string>
-           </property>
-          </widget>
          </item>
          <item>
           <widget class="QPushButton" name="alwaysAddEmptyButton">
@@ -402,13 +395,13 @@ QPushButton#captureButton, QPushButton#newButton, QPushButton#saveButton, QPushB
             <property name="minimumSize">
              <size>
               <width>0</width>
-              <height>150</height>
+              <height>180</height>
              </size>
             </property>
             <property name="maximumSize">
              <size>
               <width>16777215</width>
-              <height>230</height>
+              <height>270</height>
              </size>
             </property>
             <property name="frameShape">
@@ -436,7 +429,7 @@ QPushButton#captureButton, QPushButton#newButton, QPushButton#saveButton, QPushB
              <item row="0" column="0">
               <widget class="QLabel" name="afterRunLabel">
                <property name="text">
-                <string>실행 후 처리</string>
+                <string>완료 후 처리</string>
                </property>
               </widget>
              </item>
@@ -471,13 +464,42 @@ QPushButton#captureButton, QPushButton#newButton, QPushButton#saveButton, QPushB
               </widget>
              </item>
              <item row="2" column="0">
+              <widget class="QLabel" name="cooldownLabel">
+               <property name="text">
+                <string>쿨타임</string>
+               </property>
+              </widget>
+             </item>
+             <item row="2" column="1">
+              <widget class="QDoubleSpinBox" name="cooldownSpin">
+               <property name="minimum">
+                <double>0.000000000000000</double>
+               </property>
+               <property name="maximum">
+                <double>3600.000000000000000</double>
+               </property>
+               <property name="singleStep">
+                <double>0.100000000000000</double>
+               </property>
+               <property name="value">
+                <double>1.000000000000000</double>
+               </property>
+               <property name="decimals">
+                <number>2</number>
+               </property>
+               <property name="suffix">
+                <string> 초</string>
+               </property>
+              </widget>
+             </item>
+             <item row="3" column="0">
               <widget class="QLabel" name="thresholdLabel">
                <property name="text">
                 <string>유사도</string>
                </property>
               </widget>
              </item>
-             <item row="2" column="1">
+             <item row="3" column="1">
               <widget class="QDoubleSpinBox" name="thresholdSpin">
                <property name="minimum">
                 <double>0.500000000000000</double>
@@ -496,14 +518,14 @@ QPushButton#captureButton, QPushButton#newButton, QPushButton#saveButton, QPushB
                </property>
               </widget>
              </item>
-             <item row="3" column="0">
+             <item row="4" column="0">
               <widget class="QLabel" name="roiLabel">
                <property name="text">
                 <string>검색 범위</string>
                </property>
               </widget>
              </item>
-             <item row="3" column="1">
+             <item row="4" column="1">
               <layout class="QHBoxLayout" name="roiLayout">
                <property name="spacing">
                 <number>3</number>
@@ -531,7 +553,7 @@ QPushButton#captureButton, QPushButton#newButton, QPushButton#saveButton, QPushB
                </item>
               </layout>
              </item>
-             <item row="4" column="0" colspan="2">
+             <item row="5" column="0" colspan="2">
               <spacer name="miscVStretch">
                <property name="orientation">
                 <enum>Qt::Vertical</enum>

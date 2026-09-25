@@ -8,6 +8,7 @@ import cv2
 from PySide6.QtCore import QThread, Signal
 
 from .adb_backend import AdbBackend, AdbError
+from .image_io import imread_unicode
 from .models import MacroAction, MacroItem
 
 
@@ -17,7 +18,7 @@ def match_template(screen, item: MacroItem):
     if not item.image_path or not os.path.exists(item.image_path):
         return False, 0.0, None
 
-    template = cv2.imread(item.image_path, cv2.IMREAD_COLOR)
+    template = imread_unicode(item.image_path, cv2.IMREAD_COLOR)
     if template is None:
         return False, 0.0, None
 
@@ -50,6 +51,7 @@ class MacroEngineThread(QThread):
     state_changed = Signal(str)
     item_hit = Signal(str, str, float)  # list name, item id, similarity
     target_enabled_changed = Signal(str, str, str, bool)  # list_kind, target_type, target_name, enabled
+    current_step_changed = Signal(str)  # 현재 실행(검사) 중인 메인 항목 id
 
     def __init__(
         self,
@@ -68,6 +70,7 @@ class MacroEngineThread(QThread):
         self._paused = False
         self._seq_index = 0
         self._sequence_halted = False
+        self._last_executed_at: dict[str, float] = {}
 
     def request_stop(self):
         self._stop_requested = True
@@ -88,12 +91,15 @@ class MacroEngineThread(QThread):
                 return idx
         return None
 
-    def _nearest_enabled_below(self, current_idx: int) -> Optional[int]:
-        """현재 항목 아래에 있는 항목 중 가장 가까운 활성 항목을 반환한다."""
+    def _nearest_enabled_below(self, current_idx: int, image_only: bool = False) -> Optional[int]:
+        """현재 항목 아래에서 가장 가까운 활성 단계(또는 활성 이미지)를 반환한다."""
         for idx in range(current_idx + 1, len(self.sequence)):
             item = self.sequence[idx]
-            if item.enabled and item.folder_enabled:
-                return idx
+            if not item.enabled or not item.folder_enabled:
+                continue
+            if image_only and item.item_type != "image":
+                continue
+            return idx
         return None
 
     def _resolve_sequence_target(self, target: str) -> Optional[int]:
@@ -101,7 +107,7 @@ class MacroEngineThread(QThread):
         if not target:
             return None
         for idx, item in enumerate(self.sequence):
-            if item.name.strip().casefold() == target:
+            if item.item_type == "image" and item.name.strip().casefold() == target:
                 return idx
         return None
 
@@ -109,62 +115,64 @@ class MacroEngineThread(QThread):
         item.enabled = enabled
         self.target_enabled_changed.emit("sequence", "item", item.name, enabled)
 
-    def _apply_after_run(self, idx: int, item: MacroItem):
-        mode = item.after_run or "disable_next"
-        if mode == "none":
-            # 현재 항목/포인터/활성 상태를 그대로 유지한다.
-            self._seq_index = idx
-            self._sequence_halted = False
-            self.log.emit(f"[SEQUENCE] 실행 후 처리 없음: {item.name}")
-            return
-
-        if mode == "disable":
-            self._set_sequence_item_enabled(item, False)
-            self._sequence_halted = True
-            self.log.emit(f"[SEQUENCE] 비활성화 후 대기: {item.name}")
-            return
-
-        if mode == "disable_next":
-            self._set_sequence_item_enabled(item, False)
-            next_idx = self._nearest_enabled_below(idx)
-            if next_idx is None:
-                self._sequence_halted = True
-                self.log.emit(f"[SEQUENCE] 다음 활성 이미지 없음: {item.name}")
-            else:
-                self._seq_index = next_idx
-                self.log.emit(f"[SEQUENCE] 다음 이미지: {self.sequence[next_idx].name}")
-            return
-
-        if mode == "next":
-            next_idx = self._nearest_enabled_below(idx)
-            if next_idx is None:
-                self._sequence_halted = True
-                self.log.emit(f"[SEQUENCE] 다음 활성 이미지 없음: {item.name}")
-            else:
-                self._seq_index = next_idx
-                self.log.emit(f"[SEQUENCE] 다음 이미지: {self.sequence[next_idx].name}")
-            return
-
-        if mode == "activate_target":
-            target_idx = self._resolve_sequence_target(item.target_item)
-            if target_idx is None:
-                self._sequence_halted = True
-                self.log.emit(f"[SEQUENCE] 대상 이미지를 찾지 못함: {item.target_item or '(미지정)'}")
-                return
-            target = self.sequence[target_idx]
-            self._set_sequence_item_enabled(target, True)
-            self._seq_index = target_idx
-            self._sequence_halted = False
-            self.log.emit(f"[SEQUENCE] 대상 이미지 활성화 실행: {target.name}")
-            return
-
-        # 알 수 없는 값은 안전하게 기본값처럼 처리한다.
-        self._set_sequence_item_enabled(item, False)
-        next_idx = self._nearest_enabled_below(idx)
+    def _move_to_next(self, idx: int, *, image_only: bool = False):
+        next_idx = self._nearest_enabled_below(idx, image_only=image_only)
         if next_idx is None:
             self._sequence_halted = True
-        else:
-            self._seq_index = next_idx
+            label = "다음 활성 이미지" if image_only else "다음 활성 단계"
+            self.log.emit(f"[MAIN] {label} 없음: {self.sequence[idx].name}")
+            return
+        self._seq_index = next_idx
+        self._sequence_halted = False
+        label = "다음 이미지" if image_only else "다음 단계"
+        self.log.emit(f"[MAIN] {label}로 이동: {self.sequence[next_idx].name}")
+
+    def _move_to_target_image(self, item: MacroItem) -> bool:
+        target_idx = self._resolve_sequence_target(item.target_item)
+        if target_idx is None:
+            self._sequence_halted = True
+            self.log.emit(f"[MAIN] 대상 이미지를 찾지 못함: {item.target_item or '(미지정)'}")
+            return False
+        target = self.sequence[target_idx]
+        if not target.enabled or not target.folder_enabled:
+            self._sequence_halted = True
+            self.log.emit(f"[MAIN] 대상 이미지가 비활성화 상태임: {target.name}")
+            return False
+        self._seq_index = target_idx
+        self._sequence_halted = False
+        self.log.emit(f"[MAIN] 대상 이미지로 이동: {target.name}")
+        return True
+
+    def _apply_after_run(self, idx: int, item: MacroItem):
+        mode = item.after_run or "next_step"
+
+        # 우선 감지 목록은 이 메서드를 호출하지 않지만, 이전 프로젝트의 none 값은 안전하게 유지한다.
+        if mode == "none":
+            self._seq_index = idx
+            self._sequence_halted = False
+            self.log.emit(f"[MAIN] 완료 후 처리 없음: {item.name}")
+            return
+
+        if mode in ("next_step", "next"):
+            self._move_to_next(idx)
+            return
+
+        if mode in ("disable_next_step", "disable_next"):
+            self._set_sequence_item_enabled(item, False)
+            self._move_to_next(idx)
+            return
+
+        if mode in ("target_image", "activate_target"):
+            self._move_to_target_image(item)
+            return
+
+        if mode in ("disable_target_image", "disable_next_image"):
+            self._set_sequence_item_enabled(item, False)
+            self._move_to_target_image(item)
+            return
+
+        # 알 수 없는 값은 새 기본값처럼 다음 단계로 진행한다.
+        self._move_to_next(idx)
 
     def _execute_action(self, action: MacroAction, match_center: Optional[tuple[int, int]]):
         kind = action.type
@@ -237,17 +245,41 @@ class MacroEngineThread(QThread):
             else:
                 self.log.emit(f"[ACTION] 대상 없음: {target_name} ({state})")
 
+    def _wait_for_cooldown(self, item: MacroItem) -> bool:
+        if item.item_type != "image":
+            return True
+        cooldown_ms = max(0, int(item.cooldown_ms))
+        if cooldown_ms <= 0:
+            return True
+        last_at = self._last_executed_at.get(item.id)
+        if last_at is None:
+            return True
+        remaining = (cooldown_ms / 1000.0) - (time.monotonic() - last_at)
+        if remaining <= 0:
+            return True
+        self.log.emit(f"[COOLDOWN] {item.name} / {remaining:.2f}초 대기")
+        while remaining > 0 and not self._stop_requested:
+            sleep_ms = min(100, max(1, int(remaining * 1000)))
+            self.msleep(sleep_ms)
+            remaining = (cooldown_ms / 1000.0) - (time.monotonic() - last_at)
+        return not self._stop_requested
+
     def _execute_item(self, list_name: str, item: MacroItem, similarity: float, center):
+        if not self._wait_for_cooldown(item):
+            return False
         self.item_hit.emit(list_name, item.id, similarity)
+        list_label = "MAIN" if list_name == "sequence" else "PRIORITY" if list_name == "always" else list_name.upper()
         if item.item_type == "empty":
-            self.log.emit(f"[{list_name.upper()}] 빈 항목 실행: {item.name}")
+            self.log.emit(f"[{list_label}] 빈 항목 실행: {item.name}")
         else:
-            self.log.emit(f"[{list_name.upper()}] {item.name} 발견 / 유사도 {similarity:.3f}")
+            self.log.emit(f"[{list_label}] {item.name} 발견 / 유사도 {similarity:.3f}")
         for action in item.actions:
             if self._stop_requested:
                 break
             self._execute_action(action, center)
-        return True
+        if not self._stop_requested and item.item_type == "image":
+            self._last_executed_at[item.id] = time.monotonic()
+        return not self._stop_requested
 
     def run(self):
         self.state_changed.emit("running")
@@ -260,7 +292,7 @@ class MacroEngineThread(QThread):
 
                 screen = self.backend.screencap()
 
-                # 상시 이미지가 순차 이미지보다 우선한다.
+                # 우선 감지 이미지는 메인 단계보다 먼저 확인한다.
                 handled_always = False
                 for item in self.always:
                     if self._stop_requested:
@@ -284,6 +316,7 @@ class MacroEngineThread(QThread):
 
                 self._seq_index = idx
                 item = self.sequence[idx]
+                self.current_step_changed.emit(item.id)
                 found, similarity, center = match_template(screen, item)
                 if found and self._execute_item("sequence", item, similarity, center):
                     self._apply_after_run(idx, item)

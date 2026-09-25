@@ -27,7 +27,8 @@ class MacroItem:
     threshold: float = 0.85
     roi: Optional[tuple[int, int, int, int]] = None  # x, y, w, h / None = full screen
     actions: list[MacroAction] = field(default_factory=list)
-    after_run: str = "disable_next"  # none | disable | disable_next | next | activate_target
+    after_run: str = "next_step"  # none | next_step | disable_next_step | target_image | disable_target_image
+    cooldown_ms: int = 1000
     target_item: str = ""
     folder: str = ""
     folder_enabled: bool = True
@@ -43,6 +44,7 @@ class MacroItem:
             "roi": list(self.roi) if self.roi else None,
             "actions": [a.to_dict() for a in self.actions],
             "after_run": self.after_run,
+            "cooldown_ms": self.cooldown_ms,
             "target_item": self.target_item,
             "folder": self.folder,
             "folder_enabled": self.folder_enabled,
@@ -51,14 +53,28 @@ class MacroItem:
     @staticmethod
     def _after_run_from_dict(data: dict[str, Any]) -> str:
         value = str(data.get("after_run", "")).strip()
-        if value in {"none", "disable", "disable_next", "next", "activate_target"}:
+        if value in {"none", "next_step", "disable_next_step", "target_image", "disable_target_image"}:
             return value
+        if value == "disable_next_image":
+            # v0.9.4 호환: 기존 마지막 옵션은 새 "비활성화 후 대상 이미지로 이동"으로 이관한다.
+            return "disable_target_image"
+
+        # 이전 버전 프로젝트 호환. 기존 의미를 새 "완료 후 처리" 항목에 최대한 가깝게 이관한다.
+        legacy_map = {
+            "next": "next_step",
+            "disable_next": "disable_next_step",
+            "activate_target": "target_image",
+            "disable": "disable_next_step",
+        }
+        if value in legacy_map:
+            return legacy_map[value]
+
         # v0.9.3 and earlier compatibility: once + next_item
         old_once = bool(data.get("once", False))
         old_next = str(data.get("next_item", "")).strip()
         if old_next:
-            return "activate_target"
-        return "disable_next" if old_once else "next"
+            return "target_image"
+        return "disable_next_step" if old_once else "next_step"
 
     @staticmethod
     def _target_item_from_dict(data: dict[str, Any]) -> str:
@@ -80,6 +96,7 @@ class MacroItem:
             roi=tuple(map(int, roi)) if roi else None,
             actions=[MacroAction.from_dict(x) for x in data.get("actions", [])],
             after_run=cls._after_run_from_dict(data),
+            cooldown_ms=max(0, int(data.get("cooldown_ms", round(float(data.get("cooldown_seconds", 1.0)) * 1000)))),
             target_item=cls._target_item_from_dict(data),
             folder=str(data.get("folder", "")),
             folder_enabled=bool(data.get("folder_enabled", True)),
