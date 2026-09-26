@@ -6,7 +6,7 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-  paths-ignore:
+    paths-ignore:
       - 'README.md'
       - 'readme.md'
       - 'docs/**'
@@ -14,6 +14,12 @@ on:
       - '.gitignore'
   pull_request:
     branches: [main]
+    paths-ignore:
+      - "README.md"
+      - "readme.md"
+      - "docs/**"
+      - "*.md"
+      - ".gitignore"
   workflow_dispatch: {}
 
 jobs:
