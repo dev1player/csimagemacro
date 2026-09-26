@@ -27,9 +27,12 @@ class MacroItem:
     threshold: float = 0.85
     roi: Optional[tuple[int, int, int, int]] = None  # x, y, w, h / None = full screen
     actions: list[MacroAction] = field(default_factory=list)
-    after_run: str = "next_step"  # none | next_step | disable_next_step | target_image | disable_target_image
-    cooldown_ms: int = 1000
+    after_run: str = "next_step"  # 성공 후 처리
     target_item: str = ""
+    failure_after_run: str = "next_step"  # 최대 재시도 도달 시 처리
+    failure_target_item: str = ""
+    retry_interval_ms: int = 1000
+    max_retries: int = -1
     folder: str = ""
     folder_enabled: bool = True
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
@@ -44,8 +47,11 @@ class MacroItem:
             "roi": list(self.roi) if self.roi else None,
             "actions": [a.to_dict() for a in self.actions],
             "after_run": self.after_run,
-            "cooldown_ms": self.cooldown_ms,
             "target_item": self.target_item,
+            "failure_after_run": self.failure_after_run,
+            "failure_target_item": self.failure_target_item,
+            "retry_interval_ms": self.retry_interval_ms,
+            "max_retries": self.max_retries,
             "folder": self.folder,
             "folder_enabled": self.folder_enabled,
         }
@@ -59,7 +65,7 @@ class MacroItem:
             # v0.9.4 호환: 기존 마지막 옵션은 새 "비활성화 후 대상 이미지로 이동"으로 이관한다.
             return "disable_target_image"
 
-        # 이전 버전 프로젝트 호환. 기존 의미를 새 "완료 후 처리" 항목에 최대한 가깝게 이관한다.
+        # 이전 버전 프로젝트 호환. 기존 의미를 새 "성공 후 처리" 항목에 최대한 가깝게 이관한다.
         legacy_map = {
             "next": "next_step",
             "disable_next": "disable_next_step",
@@ -83,6 +89,19 @@ class MacroItem:
             return value
         return str(data.get("next_item", "")).strip()
 
+    @staticmethod
+    def _processing_from_dict(data: dict[str, Any], key: str, default: str = "next_step") -> str:
+        value = str(data.get(key, default)).strip()
+        if value in {"none", "next_step", "disable_next_step", "target_image", "disable_target_image"}:
+            return value
+        legacy_map = {
+            "next": "next_step",
+            "disable_next": "disable_next_step",
+            "activate_target": "target_image",
+            "disable_next_image": "disable_target_image",
+        }
+        return legacy_map.get(value, default)
+
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "MacroItem":
         roi = data.get("roi")
@@ -96,8 +115,11 @@ class MacroItem:
             roi=tuple(map(int, roi)) if roi else None,
             actions=[MacroAction.from_dict(x) for x in data.get("actions", [])],
             after_run=cls._after_run_from_dict(data),
-            cooldown_ms=max(0, int(data.get("cooldown_ms", round(float(data.get("cooldown_seconds", 1.0)) * 1000)))),
             target_item=cls._target_item_from_dict(data),
+            failure_after_run=cls._processing_from_dict(data, "failure_after_run", "next_step"),
+            failure_target_item=str(data.get("failure_target_item", "")).strip(),
+            retry_interval_ms=max(0, int(data.get("retry_interval_ms", 1000))),
+            max_retries=max(-1, int(data.get("max_retries", -1))),
             folder=str(data.get("folder", "")),
             folder_enabled=bool(data.get("folder_enabled", True)),
         )

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import cv2
 from PySide6.QtCore import Qt, QRect, QPoint, QSize, Signal, QSettings, QFile, QIODevice
-from PySide6.QtGui import QAction, QIcon, QKeySequence, QPainter, QPen, QColor, QPixmap, QImage, QIntValidator, QShortcut
+from PySide6.QtGui import QAction, QIcon, QKeySequence, QPainter, QPen, QColor, QPixmap, QImage, QIntValidator, QDoubleValidator, QShortcut
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -21,7 +21,6 @@ from PySide6.QtWidgets import (
     QCompleter,
     QDialog,
     QDialogButtonBox,
-    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QFrame,
@@ -900,6 +899,8 @@ class MacroTreeWidget(QTreeWidget):
                     if self.list_kind == "always":
                         data["after_run"] = "none"
                         data["target_item"] = ""
+                        data["failure_after_run"] = "none"
+                        data["failure_target_item"] = ""
                     result.append(MacroItem.from_dict(data))
             else:
                 data = copy.deepcopy(top.data(self.NAME_COL, ROLE_DATA) or {})
@@ -912,6 +913,8 @@ class MacroTreeWidget(QTreeWidget):
                 if self.list_kind == "always":
                     data["after_run"] = "none"
                     data["target_item"] = ""
+                    data["failure_after_run"] = "none"
+                    data["failure_target_item"] = ""
                 result.append(MacroItem.from_dict(data))
         return result
 
@@ -941,9 +944,14 @@ class MacroTreeWidget(QTreeWidget):
                 if self.list_kind == "always":
                     macro.after_run = "none"
                     macro.target_item = ""
+                    macro.failure_after_run = "none"
+                    macro.failure_target_item = ""
                 elif macro.after_run == "none":
                     macro.after_run = "next_step"
                     macro.target_item = ""
+                if self.list_kind == "sequence" and macro.failure_after_run == "none":
+                    macro.failure_after_run = "next_step"
+                    macro.failure_target_item = ""
             by_id = {str(m.id): m for m in macros}
             used: set[str] = set()
             if layout:
@@ -1083,7 +1091,7 @@ class MacroTreeWidget(QTreeWidget):
         self.data_changed.emit()
 
     def _normalize_completion_for_list(self):
-        """목록 성격에 맞게 완료 후 처리 값을 강제 정리한다."""
+        """목록 성격에 맞게 성공/실패 후 처리 값을 강제 정리한다."""
         old_blocked = self.blockSignals(True)
         try:
             for item in self.iter_macro_items():
@@ -1093,10 +1101,15 @@ class MacroTreeWidget(QTreeWidget):
                 if self.list_kind == "always":
                     data["after_run"] = "none"
                     data["target_item"] = ""
+                    data["failure_after_run"] = "none"
+                    data["failure_target_item"] = ""
                 elif data.get("after_run") == "none":
                     # 메인에는 "아무것도 안 함" 옵션이 없으므로 우선 감지에서 넘어온 항목을 기본값으로 전환한다.
                     data["after_run"] = "next_step"
                     data["target_item"] = ""
+                if self.list_kind == "sequence" and data.get("failure_after_run") == "none":
+                    data["failure_after_run"] = "next_step"
+                    data["failure_target_item"] = ""
                 item.setData(self.NAME_COL, ROLE_DATA, data)
         finally:
             self.blockSignals(old_blocked)
@@ -1104,7 +1117,7 @@ class MacroTreeWidget(QTreeWidget):
     def dropEvent(self, event):
         source = event.source()
         super().dropEvent(event)
-        # 메인/우선 감지 간 이동 시 해당 목록의 완료 후 처리 규칙에 맞게 값을 정리한다.
+        # 메인/우선 감지 간 이동 시 해당 목록의 성공/실패 후 처리 규칙에 맞게 값을 정리한다.
         if isinstance(source, MacroTreeWidget) and source is not self:
             moved = self.currentItem()
             if moved is not None and not self._is_folder(moved):
@@ -1113,9 +1126,13 @@ class MacroTreeWidget(QTreeWidget):
                     if self.list_kind == "always":
                         data["after_run"] = "none"
                         data["target_item"] = ""
+                        data["failure_after_run"] = "none"
+                        data["failure_target_item"] = ""
                     elif self.list_kind == "sequence" and source.list_kind == "always":
                         data["after_run"] = "next_step"
                         data["target_item"] = ""
+                        data["failure_after_run"] = "next_step"
+                        data["failure_target_item"] = ""
                     parent = moved.parent()
                     data["folder"] = parent.text(self.NAME_COL) if parent and self._is_folder(parent) else ""
                     moved.setData(self.NAME_COL, ROLE_DATA, data)
@@ -1529,9 +1546,11 @@ class MainWindow(QMainWindow):
         self.action_del = w(QPushButton, "actionDeleteButton")
         self.action_list = w(ActionListWidget, "actionList")
 
-        self.cooldown_spin = w(QDoubleSpinBox, "cooldownSpin")
-        self.cooldown_label = w(QLabel, "cooldownLabel")
-        self.threshold_spin = w(QDoubleSpinBox, "thresholdSpin")
+        self.retry_interval_spin = w(QSpinBox, "retryIntervalSpin")
+        self.retry_interval_label = w(QLabel, "retryIntervalLabel")
+        self.max_retries_spin = w(QSpinBox, "maxRetriesSpin")
+        self.max_retries_label = w(QLabel, "maxRetriesLabel")
+        self.threshold_spin = w(QLineEdit, "thresholdSpin")
         self.roi_edit = w(QLineEdit, "roiEdit")
         self.roi_input_btn = w(QPushButton, "roiInputButton")
         self.roi_select_btn = w(QPushButton, "roiSelectButton")
@@ -1539,10 +1558,17 @@ class MainWindow(QMainWindow):
         self.target_item_combo = w(QComboBox, "targetItemCombo")
         self.after_run_label = w(QLabel, "afterRunLabel")
         self.target_item_label = w(QLabel, "targetItemLabel")
+        self.failure_after_run_combo = w(QComboBox, "failureAfterRunCombo")
+        self.failure_target_item_combo = w(QComboBox, "failureTargetItemCombo")
+        self.failure_after_run_label = w(QLabel, "failureAfterRunLabel")
+        self.failure_target_item_label = w(QLabel, "failureTargetItemLabel")
 
         # 숫자 입력 필드는 키보드 입력 중심으로 사용하고 +/- 스핀 버튼은 숨긴다.
-        self.threshold_spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
-        self.cooldown_spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.retry_interval_spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.max_retries_spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        threshold_validator = QDoubleValidator(0.5, 1.0, 6, self)
+        threshold_validator.setNotation(QDoubleValidator.Notation.StandardNotation)
+        self.threshold_spin.setValidator(threshold_validator)
 
         # 앱플레이어와 연결 디바이스는 "앱플 설정" 창에서 편집한다.
         misc_layout = form.findChild(QGridLayout, "miscLayout")
@@ -1555,11 +1581,19 @@ class MainWindow(QMainWindow):
         self.after_run_combo.addItem("비활성화 후 대상 이미지로 이동", "disable_target_image")
         self.after_run_combo.setCurrentIndex(self.after_run_combo.findData("next_step"))
 
-        self.target_item_combo.setInsertPolicy(QComboBox.NoInsert)
-        if self.target_item_combo.completer() is not None:
-            self.target_item_combo.completer().setCaseSensitivity(Qt.CaseInsensitive)
-            self.target_item_combo.completer().setFilterMode(Qt.MatchContains)
-            self.target_item_combo.completer().setCompletionMode(QCompleter.PopupCompletion)
+        self.failure_after_run_combo.clear()
+        self.failure_after_run_combo.addItem("다음 단계로 이동", "next_step")
+        self.failure_after_run_combo.addItem("비활성화 후 다음 단계로 이동", "disable_next_step")
+        self.failure_after_run_combo.addItem("대상 이미지로 이동", "target_image")
+        self.failure_after_run_combo.addItem("비활성화 후 대상 이미지로 이동", "disable_target_image")
+        self.failure_after_run_combo.setCurrentIndex(self.failure_after_run_combo.findData("next_step"))
+
+        for combo in (self.target_item_combo, self.failure_target_item_combo):
+            combo.setInsertPolicy(QComboBox.NoInsert)
+            if combo.completer() is not None:
+                combo.completer().setCaseSensitivity(Qt.CaseInsensitive)
+                combo.completer().setFilterMode(Qt.MatchContains)
+                combo.completer().setCompletionMode(QCompleter.PopupCompletion)
 
         # 연결 바와 하단 액션 바는 높이를 고정하고, 창 높이 변경은 body 영역에서만 흡수한다.
         for object_name in (
@@ -1628,12 +1662,17 @@ class MainWindow(QMainWindow):
         self.action_paste_shortcut.setContext(Qt.WindowShortcut)
         self.action_paste_shortcut.activated.connect(self.paste_action_shortcut)
 
-        self.cooldown_spin.valueChanged.connect(self.save_properties)
-        self.threshold_spin.valueChanged.connect(self.save_properties)
+        self.retry_interval_spin.valueChanged.connect(self.save_properties)
+        self.max_retries_spin.valueChanged.connect(self.save_properties)
+        self.threshold_spin.editingFinished.connect(self.save_threshold_text)
         self.after_run_combo.currentIndexChanged.connect(self.on_after_run_changed)
+        self.failure_after_run_combo.currentIndexChanged.connect(self.on_after_run_changed)
         self.target_item_combo.currentIndexChanged.connect(self.save_properties)
+        self.failure_target_item_combo.currentIndexChanged.connect(self.save_properties)
         if self.target_item_combo.lineEdit() is not None:
             self.target_item_combo.lineEdit().editingFinished.connect(self.save_properties)
+        if self.failure_target_item_combo.lineEdit() is not None:
+            self.failure_target_item_combo.lineEdit().editingFinished.connect(self.save_properties)
         self.roi_edit.editingFinished.connect(self.save_roi_text)
         self.roi_input_btn.clicked.connect(self.input_roi_numbers)
         self.roi_select_btn.clicked.connect(self.select_roi)
@@ -1745,30 +1784,34 @@ class MainWindow(QMainWindow):
     def refresh_target_item_options(self):
         if not hasattr(self, "target_item_combo"):
             return
-        current = self.target_item_combo.currentText().strip()
-        self.target_item_combo.blockSignals(True)
-        try:
-            self.target_item_combo.clear()
-            self.target_item_combo.addItem("")
-            seen = set()
-            for macro in self.sequence_list.macros():
-                if macro.item_type != "image":
-                    continue
-                value = (macro.name or "").strip()
-                key = value.casefold()
-                if value and key not in seen:
-                    seen.add(key)
-                    self.target_item_combo.addItem(value)
-            self.target_item_combo.setCurrentText(current)
-            if self.target_item_combo.lineEdit() is not None:
-                self.target_item_combo.lineEdit().setPlaceholderText("메인 이미지 이름 검색")
-            completer = self.target_item_combo.completer()
-            if completer is not None:
-                completer.setCaseSensitivity(Qt.CaseInsensitive)
-                completer.setFilterMode(Qt.MatchContains)
-                completer.setCompletionMode(QCompleter.PopupCompletion)
-        finally:
-            self.target_item_combo.blockSignals(False)
+        values = []
+        seen = set()
+        for macro in self.sequence_list.macros():
+            if macro.item_type != "image":
+                continue
+            value = (macro.name or "").strip()
+            key = value.casefold()
+            if value and key not in seen:
+                seen.add(key)
+                values.append(value)
+
+        for combo in (self.target_item_combo, self.failure_target_item_combo):
+            current = combo.currentText().strip()
+            combo.blockSignals(True)
+            try:
+                combo.clear()
+                combo.addItem("")
+                combo.addItems(values)
+                combo.setCurrentText(current)
+                if combo.lineEdit() is not None:
+                    combo.lineEdit().setPlaceholderText("메인 이미지 이름 검색")
+                completer = combo.completer()
+                if completer is not None:
+                    completer.setCaseSensitivity(Qt.CaseInsensitive)
+                    completer.setFilterMode(Qt.MatchContains)
+                    completer.setCompletionMode(QCompleter.PopupCompletion)
+            finally:
+                combo.blockSignals(False)
 
     def on_after_run_changed(self, *_):
         if self._updating_properties:
@@ -1779,9 +1822,12 @@ class MainWindow(QMainWindow):
     def update_after_run_controls(self):
         macro, lst = self.current_macro_and_list()
         is_main = macro is not None and lst is self.sequence_list
-        target_mode = is_main and self.after_run_combo.currentData() in ("target_image", "disable_target_image")
-        self.target_item_combo.setEnabled(target_mode)
-        self.target_item_label.setEnabled(target_mode)
+        success_target_mode = is_main and self.after_run_combo.currentData() in ("target_image", "disable_target_image")
+        failure_target_mode = is_main and self.failure_after_run_combo.currentData() in ("target_image", "disable_target_image")
+        self.target_item_combo.setEnabled(success_target_mode)
+        self.target_item_label.setEnabled(success_target_mode)
+        self.failure_target_item_combo.setEnabled(failure_target_mode)
+        self.failure_target_item_label.setEnabled(failure_target_mode)
 
     def _load_app_settings(self):
         self.player_key = str(self.settings.value("player/type", "auto") or "auto")
@@ -2131,26 +2177,40 @@ class MainWindow(QMainWindow):
                 self.action_list.clear()
                 self.refresh_target_item_options()
                 self.target_item_combo.setCurrentText("")
+                self.failure_target_item_combo.setCurrentText("")
                 self.roi_edit.setText("")
                 self.set_property_enabled(False)
                 return
             self.selection_label.setText(macro.name)
-            self.cooldown_spin.setValue(max(0, macro.cooldown_ms) / 1000.0)
-            self.threshold_spin.setValue(macro.threshold)
+            self.retry_interval_spin.setValue(max(0, int(macro.retry_interval_ms)))
+            self.max_retries_spin.setValue(max(-1, int(macro.max_retries)))
+            self.threshold_spin.setText(self._format_decimal(macro.threshold))
             self.roi_edit.setText(self._roi_to_text(macro.roi))
             if lst is self.sequence_list:
                 mode_index = self.after_run_combo.findData(macro.after_run or "next_step")
                 fallback_index = self.after_run_combo.findData("next_step")
                 self.after_run_combo.setCurrentIndex(mode_index if mode_index >= 0 else fallback_index)
                 self.after_run_combo.setPlaceholderText("")
+
+                failure_mode_index = self.failure_after_run_combo.findData(macro.failure_after_run or "next_step")
+                failure_fallback_index = self.failure_after_run_combo.findData("next_step")
+                self.failure_after_run_combo.setCurrentIndex(
+                    failure_mode_index if failure_mode_index >= 0 else failure_fallback_index
+                )
+                self.failure_after_run_combo.setPlaceholderText("")
             else:
-                # 우선 감지는 액션 완료 후 메인 포인터를 변경하지 않는다.
+                # 우선 감지는 액션 완료/실패 후 메인 포인터를 변경하지 않는다.
                 macro.after_run = "none"
                 macro.target_item = ""
+                macro.failure_after_run = "none"
+                macro.failure_target_item = ""
                 self.after_run_combo.setCurrentIndex(-1)
                 self.after_run_combo.setPlaceholderText("아무것도 안 함")
+                self.failure_after_run_combo.setCurrentIndex(-1)
+                self.failure_after_run_combo.setPlaceholderText("아무것도 안 함")
             self.refresh_target_item_options()
             self.target_item_combo.setCurrentText(macro.target_item or "")
+            self.failure_target_item_combo.setCurrentText(macro.failure_target_item or "")
             self.render_actions(macro.actions)
             self.set_property_enabled(
                 True,
@@ -2164,13 +2224,53 @@ class MainWindow(QMainWindow):
     def set_property_enabled(self, enabled: bool, image: bool = True, sequence: bool = False):
         for widget in (self.action_add, self.action_edit, self.action_copy, self.action_del):
             widget.setEnabled(enabled)
-        for widget in (self.cooldown_spin, self.cooldown_label, self.threshold_spin, self.roi_edit, self.roi_input_btn, self.roi_select_btn):
+        for widget in (
+            self.retry_interval_spin,
+            self.retry_interval_label,
+            self.max_retries_spin,
+            self.max_retries_label,
+            self.threshold_spin,
+            self.roi_edit,
+            self.roi_input_btn,
+            self.roi_select_btn,
+        ):
             widget.setEnabled(enabled and image)
         self.after_run_combo.setEnabled(enabled and sequence)
         self.after_run_label.setEnabled(enabled and sequence)
-        target_mode = enabled and sequence and self.after_run_combo.currentData() in ("target_image", "disable_target_image")
-        self.target_item_combo.setEnabled(target_mode)
-        self.target_item_label.setEnabled(target_mode)
+        self.failure_after_run_combo.setEnabled(enabled and sequence)
+        self.failure_after_run_label.setEnabled(enabled and sequence)
+        success_target_mode = enabled and sequence and self.after_run_combo.currentData() in ("target_image", "disable_target_image")
+        failure_target_mode = enabled and sequence and self.failure_after_run_combo.currentData() in ("target_image", "disable_target_image")
+        self.target_item_combo.setEnabled(success_target_mode)
+        self.target_item_label.setEnabled(success_target_mode)
+        self.failure_target_item_combo.setEnabled(failure_target_mode)
+        self.failure_target_item_label.setEnabled(failure_target_mode)
+
+    @staticmethod
+    def _format_decimal(value: float) -> str:
+        text = f"{float(value):.6f}".rstrip("0").rstrip(".")
+        return text or "0"
+
+    def save_threshold_text(self):
+        if self._updating_properties:
+            return
+        macro, _ = self.current_macro_and_list()
+        if macro is None:
+            return
+        text = self.threshold_spin.text().strip()
+        try:
+            value = float(text)
+        except ValueError:
+            value = macro.threshold
+        if not 0.5 <= value <= 1.0:
+            value = macro.threshold
+        self._updating_properties = True
+        try:
+            # QLineEdit로 직접 입력받아 소수 입력 중 0이 자동으로 붙는 QDoubleSpinBox 동작을 피한다.
+            self.threshold_spin.setText(self._format_decimal(value))
+        finally:
+            self._updating_properties = False
+        self.save_properties()
 
     def save_roi_text(self):
         if self._updating_properties:
@@ -2196,18 +2296,32 @@ class MainWindow(QMainWindow):
         macro, lst = self.current_macro_and_list()
         if macro is None or lst is None:
             return
-        macro.threshold = self.threshold_spin.value()
+        try:
+            threshold = float(self.threshold_spin.text().strip())
+        except ValueError:
+            threshold = macro.threshold
+        if 0.5 <= threshold <= 1.0:
+            macro.threshold = threshold
         if macro.item_type == "image":
-            macro.cooldown_ms = max(0, int(round(self.cooldown_spin.value() * 1000)))
+            macro.retry_interval_ms = max(0, int(self.retry_interval_spin.value()))
+            macro.max_retries = max(-1, int(self.max_retries_spin.value()))
             parsed = self._parse_roi_text(self.roi_edit.text(), show_error=False)
             if parsed is not False:
                 macro.roi = parsed
         if lst is self.sequence_list:
             macro.after_run = str(self.after_run_combo.currentData() or "next_step")
             macro.target_item = self.target_item_combo.currentText().strip() if macro.after_run in ("target_image", "disable_target_image") else ""
+            macro.failure_after_run = str(self.failure_after_run_combo.currentData() or "next_step")
+            macro.failure_target_item = (
+                self.failure_target_item_combo.currentText().strip()
+                if macro.failure_after_run in ("target_image", "disable_target_image")
+                else ""
+            )
         else:
             macro.after_run = "none"
             macro.target_item = ""
+            macro.failure_after_run = "none"
+            macro.failure_target_item = ""
         macro.actions = self.current_actions_from_list(macro.actions)
         lst.update_current_macro(macro)
         self.mark_dirty()
@@ -2446,15 +2560,20 @@ class MainWindow(QMainWindow):
                     legacy_lookup[base.casefold()] = target.name
                 if stem:
                     legacy_lookup[stem.casefold()] = target.name
-        for macro in project.sequence:
-            target = (macro.target_item or "").strip()
+        def normalize_target_name(value: str) -> str:
+            target = (value or "").strip()
             if not target:
-                continue
+                return ""
             key = target.casefold()
             if key in name_lookup:
-                macro.target_item = name_lookup[key]
-            elif key in legacy_lookup:
-                macro.target_item = legacy_lookup[key]
+                return name_lookup[key]
+            if key in legacy_lookup:
+                return legacy_lookup[key]
+            return target
+
+        for macro in project.sequence:
+            macro.target_item = normalize_target_name(macro.target_item)
+            macro.failure_target_item = normalize_target_name(macro.failure_target_item)
 
         self.project_folder = str(folder)
         self.project_path = str(Path(path).resolve())

@@ -70,7 +70,9 @@ class MacroEngineThread(QThread):
         self._paused = False
         self._seq_index = 0
         self._sequence_halted = False
-        self._last_executed_at: dict[str, float] = {}
+        self._retry_item_id = ""
+        self._retry_failure_count = 0
+        self._retry_due_at = 0.0
 
     def request_stop(self):
         self._stop_requested = True
@@ -127,11 +129,11 @@ class MacroEngineThread(QThread):
         label = "다음 이미지" if image_only else "다음 단계"
         self.log.emit(f"[MAIN] {label}로 이동: {self.sequence[next_idx].name}")
 
-    def _move_to_target_image(self, item: MacroItem) -> bool:
-        target_idx = self._resolve_sequence_target(item.target_item)
+    def _move_to_target_image(self, target_item: str) -> bool:
+        target_idx = self._resolve_sequence_target(target_item)
         if target_idx is None:
             self._sequence_halted = True
-            self.log.emit(f"[MAIN] 대상 이미지를 찾지 못함: {item.target_item or '(미지정)'}")
+            self.log.emit(f"[MAIN] 대상 이미지를 찾지 못함: {target_item or '(미지정)'}")
             return False
         target = self.sequence[target_idx]
         if not target.enabled or not target.folder_enabled:
@@ -143,14 +145,14 @@ class MacroEngineThread(QThread):
         self.log.emit(f"[MAIN] 대상 이미지로 이동: {target.name}")
         return True
 
-    def _apply_after_run(self, idx: int, item: MacroItem):
-        mode = item.after_run or "next_step"
+    def _apply_processing(self, idx: int, item: MacroItem, mode: str, target_item: str, label: str):
+        mode = mode or "next_step"
 
         # 우선 감지 목록은 이 메서드를 호출하지 않지만, 이전 프로젝트의 none 값은 안전하게 유지한다.
         if mode == "none":
             self._seq_index = idx
             self._sequence_halted = False
-            self.log.emit(f"[MAIN] 완료 후 처리 없음: {item.name}")
+            self.log.emit(f"[MAIN] {label} 없음: {item.name}")
             return
 
         if mode in ("next_step", "next"):
@@ -163,16 +165,69 @@ class MacroEngineThread(QThread):
             return
 
         if mode in ("target_image", "activate_target"):
-            self._move_to_target_image(item)
+            self._move_to_target_image(target_item)
             return
 
         if mode in ("disable_target_image", "disable_next_image"):
             self._set_sequence_item_enabled(item, False)
-            self._move_to_target_image(item)
+            self._move_to_target_image(target_item)
             return
 
         # 알 수 없는 값은 새 기본값처럼 다음 단계로 진행한다.
         self._move_to_next(idx)
+
+    def _apply_after_run(self, idx: int, item: MacroItem):
+        self._apply_processing(idx, item, item.after_run, item.target_item, "성공 후 처리")
+
+    def _apply_failure_run(self, idx: int, item: MacroItem):
+        self._apply_processing(
+            idx,
+            item,
+            item.failure_after_run,
+            item.failure_target_item,
+            "실패 후 처리",
+        )
+
+    def _reset_retry_state(self):
+        self._retry_item_id = ""
+        self._retry_failure_count = 0
+        self._retry_due_at = 0.0
+
+    def _prepare_retry_state(self, item: MacroItem):
+        if self._retry_item_id != item.id:
+            self._retry_item_id = item.id
+            self._retry_failure_count = 0
+            self._retry_due_at = 0.0
+
+    def _retry_ready(self, item: MacroItem) -> bool:
+        self._prepare_retry_state(item)
+        return time.monotonic() >= self._retry_due_at
+
+    def _handle_sequence_miss(self, idx: int, item: MacroItem, similarity: float):
+        """현재 메인 이미지 인식 실패를 기록하고 재시도 또는 실패 후 처리를 수행한다."""
+        self._prepare_retry_state(item)
+        self._retry_failure_count += 1
+        retries_used = max(0, self._retry_failure_count - 1)
+        max_retries = max(-1, int(item.max_retries))
+
+        # -1은 제한 없이 계속 재시도한다. 0 이상일 때만 실패 후 처리로 전환한다.
+        if max_retries >= 0 and retries_used >= max_retries:
+            self.log.emit(
+                f"[MAIN] {item.name} 인식 실패 / 유사도 {similarity:.3f} / "
+                f"최대 재시도 {max_retries}회 도달"
+            )
+            self._reset_retry_state()
+            self._apply_failure_run(idx, item)
+            return
+
+        retry_no = retries_used + 1
+        interval_ms = max(0, int(item.retry_interval_ms))
+        self._retry_due_at = time.monotonic() + (interval_ms / 1000.0)
+        retry_limit_text = "무제한" if max_retries == -1 else str(max_retries)
+        self.log.emit(
+            f"[MAIN] {item.name} 인식 실패 / 유사도 {similarity:.3f} / "
+            f"{interval_ms}ms 후 재시도 {retry_no}/{retry_limit_text}"
+        )
 
     def _execute_action(self, action: MacroAction, match_center: Optional[tuple[int, int]]):
         kind = action.type
@@ -245,28 +300,7 @@ class MacroEngineThread(QThread):
             else:
                 self.log.emit(f"[ACTION] 대상 없음: {target_name} ({state})")
 
-    def _wait_for_cooldown(self, item: MacroItem) -> bool:
-        if item.item_type != "image":
-            return True
-        cooldown_ms = max(0, int(item.cooldown_ms))
-        if cooldown_ms <= 0:
-            return True
-        last_at = self._last_executed_at.get(item.id)
-        if last_at is None:
-            return True
-        remaining = (cooldown_ms / 1000.0) - (time.monotonic() - last_at)
-        if remaining <= 0:
-            return True
-        self.log.emit(f"[COOLDOWN] {item.name} / {remaining:.2f}초 대기")
-        while remaining > 0 and not self._stop_requested:
-            sleep_ms = min(100, max(1, int(remaining * 1000)))
-            self.msleep(sleep_ms)
-            remaining = (cooldown_ms / 1000.0) - (time.monotonic() - last_at)
-        return not self._stop_requested
-
     def _execute_item(self, list_name: str, item: MacroItem, similarity: float, center):
-        if not self._wait_for_cooldown(item):
-            return False
         self.item_hit.emit(list_name, item.id, similarity)
         list_label = "MAIN" if list_name == "sequence" else "PRIORITY" if list_name == "always" else list_name.upper()
         if item.item_type == "empty":
@@ -277,8 +311,6 @@ class MacroEngineThread(QThread):
             if self._stop_requested:
                 break
             self._execute_action(action, center)
-        if not self._stop_requested and item.item_type == "image":
-            self._last_executed_at[item.id] = time.monotonic()
         return not self._stop_requested
 
     def run(self):
@@ -317,9 +349,15 @@ class MacroEngineThread(QThread):
                 self._seq_index = idx
                 item = self.sequence[idx]
                 self.current_step_changed.emit(item.id)
+                if not self._retry_ready(item):
+                    self.msleep(self.scan_delay_ms)
+                    continue
                 found, similarity, center = match_template(screen, item)
                 if found and self._execute_item("sequence", item, similarity, center):
+                    self._reset_retry_state()
                     self._apply_after_run(idx, item)
+                elif not found:
+                    self._handle_sequence_miss(idx, item, similarity)
 
                 self.msleep(self.scan_delay_ms)
 
