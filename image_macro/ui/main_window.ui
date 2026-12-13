@@ -1,0 +1,710 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<ui version="4.0">
+ <class>ImageMacroMainForm</class>
+ <widget class="QWidget" name="ImageMacroMainForm">
+  <property name="minimumSize">
+   <size>
+    <width>680</width>
+    <height>650</height>
+   </size>
+  </property>
+  <property name="styleSheet">
+   <string notr="true">QWidget { background: #f7f8fa; color: #1f2937; font-size: 12px; }
+QLabel#titleLabel { font-size: 21px; font-weight: 700; }
+QLabel[sectionTitle="true"] { font-size: 14px; font-weight: 700; }
+QLabel[muted="true"] { color: #6b7280; }
+QPushButton { background: white; border: 1px solid #d7dce3; border-radius: 5px; padding: 3px 6px; font-size: 11px; }
+QPushButton:hover { background: #f0f4f8; }
+QPushButton#startButton[running="true"] { background: #1677ff; color: white; border-color: #1677ff; font-weight: 700; }
+QPushButton#captureButton { background: #4F6BED; color: white; border-color: #dfe3e8; font-weight: 700; }
+QPushButton#captureButton:hover { background: #5E79F2; border-color: #dfe3e8; }
+QPushButton#captureButton:pressed { background: #3F56C7; border-color: #dfe3e8; }
+QTreeWidget, QListWidget, QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox, QTextEdit { background: white; border: 1px solid #dfe3e8; border-radius: 6px; }
+QTreeWidget::item, QListWidget::item { padding: 4px; margin: 2px; }
+QTreeWidget::item:selected, QListWidget::item:selected { background: #e7f1ff; color: #111827; }
+QTreeWidget::item:selected:active, QTreeWidget::item:selected:!active { color: #111827; }
+QFrame#miscFrame { background: #ffffff; border: 1px solid #dfe3e8; border-radius: 6px; }
+QFrame#miscFrame QLabel, QFrame#miscFrame QCheckBox { border: none; background: transparent; }
+QComboBox#targetItemCombo:disabled, QComboBox#failureTargetItemCombo:disabled { background: #e5e7eb; color: #9ca3af; border-color: #cbd5e1; }
+QPushButton#captureButton, QPushButton#newButton, QPushButton#saveButton, QPushButton#loadButton, QPushButton#logButton, QPushButton#helpButton, QPushButton#startButton, QPushButton#pauseButton, QPushButton#stopButton { font-size: 12px; }</string>
+  </property>
+  <layout class="QVBoxLayout" name="rootLayout">
+   <property name="leftMargin">
+    <number>16</number>
+   </property>
+   <property name="topMargin">
+    <number>14</number>
+   </property>
+   <property name="rightMargin">
+    <number>16</number>
+   </property>
+   <property name="bottomMargin">
+    <number>24</number>
+   </property>
+   <property name="spacing">
+    <number>5</number>
+   </property>
+   <item>
+    <layout class="QHBoxLayout" name="topConnectionLayout">
+     <property name="bottomMargin">
+      <number>10</number>
+     </property>
+     <property name="spacing">
+      <number>3</number>
+     </property>
+     <item>
+      <widget class="QLabel" name="appPlayerTitle">
+       <property name="text">
+        <string>앱플레이어</string>
+       </property>
+       <property name="styleSheet">
+        <string notr="true">font-weight: 700; font-size: 14px; padding-right: 10px;</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="connectButton">
+       <property name="text">
+        <string>연결</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="playerSettingsButton">
+       <property name="text">
+        <string>앱플 설정</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="adbButton">
+       <property name="text">
+        <string>ADB 설정</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="topConnectionStretch">
+       <property name="orientation">
+        <enum>Qt::Horizontal</enum>
+       </property>
+       <property name="sizeType">
+        <enum>QSizePolicy::Expanding</enum>
+       </property>
+       <property name="sizeHint">
+        <size>
+         <width>40</width>
+         <height>20</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="newButton">
+       <property name="text">
+        <string>새 매크로</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="saveButton">
+       <property name="text">
+        <string>저장</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="loadButton">
+       <property name="text">
+        <string>불러오기</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="logButton">
+       <property name="text">
+        <string>로그</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="helpButton">
+       <property name="text">
+        <string>사용법</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QSplitter" name="bodySplitter">
+     <property name="orientation">
+      <enum>Qt::Horizontal</enum>
+     </property>
+     <property name="childrenCollapsible">
+      <bool>false</bool>
+     </property>
+     <widget class="QWidget" name="leftPanel">
+      <property name="minimumSize">
+       <size>
+        <width>220</width>
+        <height>0</height>
+       </size>
+      </property>
+      <layout class="QVBoxLayout" name="leftLayout">
+       <property name="leftMargin">
+        <number>0</number>
+       </property>
+       <property name="topMargin">
+        <number>0</number>
+       </property>
+       <property name="rightMargin">
+        <number>0</number>
+       </property>
+       <property name="bottomMargin">
+        <number>0</number>
+       </property>
+       <property name="spacing">
+        <number>4</number>
+       </property>
+       <item>
+        <layout class="QHBoxLayout" name="sequenceHeaderLayout">
+         <property name="spacing">
+          <number>3</number>
+         </property>
+         <item>
+          <widget class="QLabel" name="sequenceTitle">
+           <property name="text">
+            <string>메인</string>
+           </property>
+           <property name="sectionTitle" stdset="0">
+            <bool>true</bool>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <spacer name="sequenceStretch">
+           <property name="orientation">
+            <enum>Qt::Horizontal</enum>
+           </property>
+           <property name="sizeHint">
+            <size>
+             <width>40</width>
+             <height>20</height>
+            </size>
+           </property>
+          </spacer>
+         </item>
+         <item>
+          <widget class="QPushButton" name="seqAddEmptyButton">
+           <property name="text">
+            <string>+ 빈 항목</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="seqAddFolderButton">
+           <property name="text">
+            <string>+ 폴더</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <widget class="MacroTreeWidget" name="sequenceList" />
+       </item>
+       <item>
+        <layout class="QHBoxLayout" name="alwaysHeaderLayout">
+         <property name="topMargin">
+          <number>6</number>
+         </property>
+         <property name="spacing">
+          <number>3</number>
+         </property>
+         <item>
+          <widget class="QLabel" name="alwaysTitle">
+           <property name="text">
+            <string>우선 감지</string>
+           </property>
+           <property name="sectionTitle" stdset="0">
+            <bool>true</bool>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <spacer name="alwaysStretch">
+           <property name="orientation">
+            <enum>Qt::Horizontal</enum>
+           </property>
+           <property name="sizeHint">
+            <size>
+             <width>40</width>
+             <height>20</height>
+            </size>
+           </property>
+          </spacer>
+         </item>
+         <item>
+          <widget class="QPushButton" name="alwaysAddEmptyButton">
+           <property name="text">
+            <string>+ 빈 항목</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="alwaysAddFolderButton">
+           <property name="text">
+            <string>+ 폴더</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <widget class="MacroTreeWidget" name="alwaysList" />
+       </item>
+      </layout>
+     </widget>
+     <widget class="QWidget" name="rightPanel">
+      <property name="minimumSize">
+       <size>
+        <width>360</width>
+        <height>0</height>
+       </size>
+      </property>
+      <layout class="QHBoxLayout" name="rightLayout">
+       <property name="leftMargin">
+        <number>10</number>
+       </property>
+       <property name="topMargin">
+        <number>0</number>
+       </property>
+       <property name="rightMargin">
+        <number>0</number>
+       </property>
+       <property name="bottomMargin">
+        <number>0</number>
+       </property>
+       <property name="spacing">
+        <number>6</number>
+       </property>
+       <item>
+        <widget class="QWidget" name="actionPanel">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+           <horstretch>1</horstretch>
+           <verstretch>1</verstretch>
+          </sizepolicy>
+         </property>
+         <layout class="QVBoxLayout" name="actionColumnLayout">
+          <property name="leftMargin">
+           <number>0</number>
+          </property>
+          <property name="topMargin">
+           <number>0</number>
+          </property>
+          <property name="rightMargin">
+           <number>0</number>
+          </property>
+          <property name="bottomMargin">
+           <number>0</number>
+          </property>
+          <property name="spacing">
+           <number>4</number>
+          </property>
+          <item>
+           <layout class="QHBoxLayout" name="actionHeaderLayout">
+            <property name="spacing">
+             <number>3</number>
+            </property>
+            <item>
+             <widget class="QLabel" name="actionTitle">
+              <property name="text">
+               <string>액션</string>
+              </property>
+             <property name="styleSheet">
+              <string notr="true">padding-right: 10px;</string>
+             </property>
+              <property name="sectionTitle" stdset="0">
+               <bool>true</bool>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="selectionLabel">
+              <property name="text">
+               <string>선택된 항목 없음</string>
+              </property>
+              <property name="muted" stdset="0">
+               <bool>true</bool>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <spacer name="actionStretch">
+              <property name="orientation">
+               <enum>Qt::Horizontal</enum>
+              </property>
+              <property name="sizeHint">
+               <size>
+                <width>20</width>
+                <height>20</height>
+               </size>
+              </property>
+             </spacer>
+            </item>
+            <item>
+             <widget class="QPushButton" name="actionAddButton">
+              <property name="text">
+               <string>+ 추가</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="actionEditButton">
+              <property name="text">
+               <string>수정</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="actionCopyButton">
+              <property name="text">
+               <string>복사</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="actionDeleteButton">
+              <property name="text">
+               <string>삭제</string>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+          <item>
+           <widget class="ActionListWidget" name="actionList" />
+          </item>
+          <item>
+           <widget class="QFrame" name="miscFrame">
+            <property name="sizePolicy">
+             <sizepolicy hsizetype="Expanding" vsizetype="Preferred">
+              <horstretch>0</horstretch>
+              <verstretch>0</verstretch>
+             </sizepolicy>
+            </property>
+            <property name="minimumSize">
+             <size>
+              <width>0</width>
+              <height>300</height>
+             </size>
+            </property>
+            <property name="maximumSize">
+             <size>
+              <width>16777215</width>
+              <height>390</height>
+             </size>
+            </property>
+            <property name="frameShape">
+             <enum>QFrame::StyledPanel</enum>
+            </property>
+            <layout class="QGridLayout" name="miscLayout">
+             <property name="leftMargin">
+              <number>10</number>
+             </property>
+             <property name="topMargin">
+              <number>10</number>
+             </property>
+             <property name="rightMargin">
+              <number>10</number>
+             </property>
+             <property name="bottomMargin">
+              <number>10</number>
+             </property>
+             <property name="horizontalSpacing">
+              <number>6</number>
+             </property>
+             <property name="verticalSpacing">
+              <number>8</number>
+             </property>
+             <item row="0" column="0">
+              <widget class="QLabel" name="afterRunLabel">
+               <property name="text">
+                <string>성공 후 처리</string>
+               </property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="QComboBox" name="afterRunCombo">
+               <property name="sizePolicy">
+                <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+                 <horstretch>1</horstretch>
+                 <verstretch>0</verstretch>
+                </sizepolicy>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="0">
+              <widget class="QLabel" name="targetItemLabel">
+               <property name="text">
+                <string>대상 이미지</string>
+               </property>
+              </widget>
+             </item>
+             <item row="1" column="1">
+              <widget class="QComboBox" name="targetItemCombo">
+               <property name="editable">
+                <bool>true</bool>
+               </property>
+               <property name="sizePolicy">
+                <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+                 <horstretch>1</horstretch>
+                 <verstretch>0</verstretch>
+                </sizepolicy>
+               </property>
+              </widget>
+             </item>
+             <item row="2" column="0">
+              <widget class="QLabel" name="failureAfterRunLabel">
+               <property name="text">
+                <string>실패 후 처리</string>
+               </property>
+              </widget>
+             </item>
+             <item row="2" column="1">
+              <widget class="QComboBox" name="failureAfterRunCombo">
+               <property name="sizePolicy">
+                <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+                 <horstretch>1</horstretch>
+                 <verstretch>0</verstretch>
+                </sizepolicy>
+               </property>
+              </widget>
+             </item>
+             <item row="3" column="0">
+              <widget class="QLabel" name="failureTargetItemLabel">
+               <property name="text">
+                <string>대상 이미지</string>
+               </property>
+              </widget>
+             </item>
+             <item row="3" column="1">
+              <widget class="QComboBox" name="failureTargetItemCombo">
+               <property name="editable">
+                <bool>true</bool>
+               </property>
+               <property name="sizePolicy">
+                <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+                 <horstretch>1</horstretch>
+                 <verstretch>0</verstretch>
+                </sizepolicy>
+               </property>
+              </widget>
+             </item>
+             <item row="4" column="0">
+              <widget class="QLabel" name="retryIntervalLabel">
+               <property name="text">
+                <string>재시도 간격(ms)</string>
+               </property>
+              </widget>
+             </item>
+             <item row="4" column="1">
+              <widget class="QSpinBox" name="retryIntervalSpin">
+               <property name="minimum">
+                <number>0</number>
+               </property>
+               <property name="maximum">
+                <number>3600000</number>
+               </property>
+               <property name="singleStep">
+                <number>100</number>
+               </property>
+               <property name="value">
+                <number>1000</number>
+               </property>
+              </widget>
+             </item>
+             <item row="5" column="0">
+              <widget class="QLabel" name="maxRetriesLabel">
+               <property name="text">
+                <string>최대 재시도</string>
+               </property>
+              </widget>
+             </item>
+             <item row="5" column="1">
+              <widget class="QSpinBox" name="maxRetriesSpin">
+               <property name="minimum">
+                <number>-1</number>
+               </property>
+               <property name="maximum">
+                <number>9999</number>
+               </property>
+               <property name="value">
+                <number>-1</number>
+               </property>
+              </widget>
+             </item>
+             <item row="6" column="0">
+              <widget class="QLabel" name="thresholdLabel">
+               <property name="text">
+                <string>유사도</string>
+               </property>
+              </widget>
+             </item>
+             <item row="6" column="1">
+              <widget class="QLineEdit" name="thresholdSpin">
+               <property name="text">
+                <string>0.85</string>
+               </property>
+               <property name="placeholderText">
+                <string>0.50 ~ 1.00</string>
+               </property>
+              </widget>
+             </item>
+             <item row="7" column="0">
+              <widget class="QLabel" name="roiLabel">
+               <property name="text">
+                <string>검색 범위</string>
+               </property>
+              </widget>
+             </item>
+             <item row="7" column="1">
+              <layout class="QHBoxLayout" name="roiLayout">
+               <property name="spacing">
+                <number>3</number>
+               </property>
+               <item>
+                <widget class="QLineEdit" name="roiEdit">
+                 <property name="placeholderText">
+                  <string>X,Y,W,H</string>
+                 </property>
+                </widget>
+               </item>
+               <item>
+                <widget class="QPushButton" name="roiInputButton">
+                 <property name="text">
+                  <string>숫자 입력</string>
+                 </property>
+                </widget>
+               </item>
+               <item>
+                <widget class="QPushButton" name="roiSelectButton">
+                 <property name="text">
+                  <string>화면 지정</string>
+                 </property>
+                </widget>
+               </item>
+              </layout>
+             </item>
+             <item row="8" column="0" colspan="2">
+              <spacer name="miscVStretch">
+               <property name="orientation">
+                <enum>Qt::Vertical</enum>
+               </property>
+               <property name="sizeHint">
+                <size>
+                 <width>20</width>
+                 <height>10</height>
+                </size>
+               </property>
+              </spacer>
+             </item>
+            </layout>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+    </widget>
+   </item>
+   <item>
+    <spacer name="bodyBottomSpacer">
+     <property name="orientation">
+      <enum>Qt::Vertical</enum>
+     </property>
+     <property name="sizeType">
+      <enum>QSizePolicy::Fixed</enum>
+     </property>
+     <property name="sizeHint">
+      <size>
+       <width>1</width>
+       <height>5</height>
+      </size>
+     </property>
+    </spacer>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="topActionLayout">
+     <property name="bottomMargin">
+      <number>0</number>
+     </property>
+     <property name="spacing">
+      <number>3</number>
+     </property>
+     <item>
+      <widget class="QPushButton" name="captureButton">
+       <property name="text">
+        <string>이미지 캡처</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="execSpacer">
+       <property name="orientation">
+        <enum>Qt::Horizontal</enum>
+       </property>
+       <property name="sizeHint">
+        <size>
+         <width>12</width>
+         <height>20</height>
+        </size>
+       </property>
+       <property name="sizeType">
+        <enum>QSizePolicy::Expanding</enum>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="startButton">
+       <property name="text">
+        <string>▶ 시작</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="pauseButton">
+       <property name="text">
+        <string>Ⅱ 일시정지</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="stopButton">
+       <property name="text">
+        <string>■ 정지</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>MacroTreeWidget</class>
+   <extends>QTreeWidget</extends>
+   <header>image_macro.ui</header>
+  </customwidget>
+  <customwidget>
+   <class>ActionListWidget</class>
+   <extends>QListWidget</extends>
+   <header>image_macro.ui</header>
+  </customwidget>
+ </customwidgets>
+ <resources />
+ <connections />
+</ui>

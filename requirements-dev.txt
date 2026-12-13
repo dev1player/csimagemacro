@@ -1,0 +1,4 @@
+# Extra dependencies only needed to build the standalone .exe.
+# Install alongside requirements.txt:
+#   pip install -r requirements.txt -r requirements-dev.txt
+pyinstaller>=6.10
